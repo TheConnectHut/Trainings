@@ -1176,10 +1176,10 @@ REG.datesHtml = t => {
  * Feature: Delete training
  * Status: New in v5
  * Screen: Training page > Edit > Delete this training
- * Delta: New delete link with a confirmation, for entries made by mistake. The row moves to the Deleted tab and can be restored by hand in the sheet. Cancel stays for real trainings that did not happen.
+ * Delta: New delete link with a confirmation, for entries made by mistake. The row is removed from the sheet for good. Cancel stays for real trainings that did not happen.
  * Validations: Form: not allowed while the training has receipts. Server checks: the same.
- * Calculations: The row is moved to the Deleted tab with Deleted On and Deleted By [CONFIRMED]. Its calendar entries for today and later are removed [CONFIRMED]. A deleted Training ID is not issued again [CONFIRMED].
- * Dependencies: Trainings; Deleted; Receipts; F22; server action deleteTraining.
+ * Calculations: The row is removed from the Trainings tab for good [CONFIRMED]. Its calendar entries for today and later are removed [CONFIRMED]. If it was the latest training, its ID can be issued again [CONFIRMED].
+ * Dependencies: Trainings; Receipts; F22; server action deleteTraining.
  * @end */
 onSlot('editFoot', t => '<div class="center"><button type="button" class="link-btn overdue" data-act="f21.ask" data-id="' + escA(t['Training ID']) + '">Delete this training</button></div>');
 REG.acts['f21.ask'] = el => {
@@ -1669,10 +1669,10 @@ const FEATURE_SPEC = [
   "feature": "Delete training",
   "status": "New in v5",
   "screen": "Training page > Edit > Delete this training",
-  "delta": "New delete link with a confirmation, for entries made by mistake. The row moves to the Deleted tab and can be restored by hand in the sheet. Cancel stays for real trainings that did not happen.",
+  "delta": "New delete link with a confirmation, for entries made by mistake. The row is removed from the sheet for good. Cancel stays for real trainings that did not happen.",
   "validations": "Form: not allowed while the training has receipts. Server checks: the same.",
-  "calculations": "The row is moved to the Deleted tab with Deleted On and Deleted By [CONFIRMED]. Its calendar entries for today and later are removed [CONFIRMED]. A deleted Training ID is not issued again [CONFIRMED].",
-  "dependencies": "Trainings; Deleted; Receipts; F22; server action deleteTraining.",
+  "calculations": "The row is removed from the Trainings tab for good [CONFIRMED]. Its calendar entries for today and later are removed [CONFIRMED]. If it was the latest training, its ID can be issued again [CONFIRMED].",
+  "dependencies": "Trainings; Receipts; F22; server action deleteTraining.",
   "id": "F21"
  },
  {
