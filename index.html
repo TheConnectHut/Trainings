@@ -159,6 +159,9 @@
   .int-sum { margin-top: 3px; white-space: pre-wrap; }
   .int-next { margin-top: 4px; font-size: 14px; white-space: pre-wrap; }
   .overdue { color: var(--risk); font-weight: 600; }
+  .btn.btn-delete { color: var(--risk); border-color: var(--risk); }
+  .bar-inner .btn.btn-delete { flex: 0 0 auto; padding-left: 18px; padding-right: 18px; }
+  .bar-inner .btn-primary { white-space: nowrap; flex-basis: auto; padding-left: 12px; padding-right: 12px; }
   .meta { font-size: 13px; color: var(--text-muted); }
   .meta-actions { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 6px; }
   .banner { background: var(--risk-soft); border: 1px solid #E9C9C5; border-radius: var(--radius-sm); padding: 12px 14px; margin-bottom: 14px; font-size: 14px; }
@@ -1175,17 +1178,24 @@ REG.datesHtml = t => {
 /* @spec F21
  * Feature: Delete training
  * Status: New in v5
- * Screen: Training page > Edit > Delete this training
- * Delta: New delete link with a confirmation, for entries made by mistake. The row is removed from the sheet for good. Cancel stays for real trainings that did not happen.
+ * Screen: Training page > Delete (bottom bar)
+ * Delta: Delete button in the bottom bar (moved from the Edit form in v7) with a confirmation naming the training, for entries made by mistake. The row is removed from the sheet for good. Cancel stays for real trainings that did not happen.
  * Validations: Form: not allowed while the training has receipts. Server checks: the same.
  * Calculations: The row is removed from the Trainings tab for good [CONFIRMED]. Its calendar entries for today and later are removed [CONFIRMED]. If it was the latest training, its ID can be issued again [CONFIRMED].
  * Dependencies: Trainings; Receipts; F22; server action deleteTraining.
  * @end */
-onSlot('editFoot', t => '<div class="center"><button type="button" class="link-btn overdue" data-act="f21.ask" data-id="' + escA(t['Training ID']) + '">Delete this training</button></div>');
+(function () {   // Delete sits in the bottom bar of the training page
+  const trainingPage = REG.routes.training;
+  REG.routes.training = function (args) {
+    trainingPage(args);
+    const t = S.idx.trn[args[0]];
+    if (t) $('#bar .bar-inner').insertAdjacentHTML('beforeend', '<button type="button" class="btn btn-delete" data-act="f21.ask" data-id="' + escA(t['Training ID']) + '">Delete</button>');
+  };
+})();
 REG.acts['f21.ask'] = el => {
   const id = el.dataset.id;
   if ((S.idx.recByTrn[id] || []).length) { openSheet('<div class="card-title">This training has receipts</div><p>Delete its receipts first, or change the status to Cancelled.</p><button class="btn" data-act="core.closeSheet">OK</button>'); }
-  else openSheet('<div class="card-title">Delete this training?</div><button class="btn btn-primary" data-act="f21.yes" data-id="' + escA(id) + '">Yes, delete it</button><button class="btn" data-act="core.closeSheet">Keep it</button>');
+  else openSheet('<div class="card-title">Delete this training?</div><p>' + esc(clientLabel(S.idx.trn[id])) + ' · ' + esc(productName(S.idx.trn[id]['Product ID'])) + '</p><button class="btn btn-primary" data-act="f21.yes" data-id="' + escA(id) + '">Yes, delete it</button><button class="btn" data-act="core.closeSheet">Keep it</button>');
   $$('.sheet [data-act="core.closeSheet"]').forEach(b => b.addEventListener('click', closeSheet));
 };
 REG.acts['f21.yes'] = async el => {
@@ -1668,8 +1678,8 @@ const FEATURE_SPEC = [
  {
   "feature": "Delete training",
   "status": "New in v5",
-  "screen": "Training page > Edit > Delete this training",
-  "delta": "New delete link with a confirmation, for entries made by mistake. The row is removed from the sheet for good. Cancel stays for real trainings that did not happen.",
+  "screen": "Training page > Delete (bottom bar)",
+  "delta": "Delete button in the bottom bar (moved from the Edit form in v7) with a confirmation naming the training, for entries made by mistake. The row is removed from the sheet for good. Cancel stays for real trainings that did not happen.",
   "validations": "Form: not allowed while the training has receipts. Server checks: the same.",
   "calculations": "The row is removed from the Trainings tab for good [CONFIRMED]. Its calendar entries for today and later are removed [CONFIRMED]. If it was the latest training, its ID can be issued again [CONFIRMED].",
   "dependencies": "Trainings; Receipts; F22; server action deleteTraining.",
