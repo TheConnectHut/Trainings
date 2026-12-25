@@ -170,7 +170,7 @@
   .field:last-child { margin-bottom: 0; }
   .field-label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 8px; }
   .field-label .optional { font-weight: 400; color: var(--text-muted); font-size: 12px; margin-left: 4px; }
-  select, input[type="text"], input[type="date"], input[type="search"], input[type="url"], input[type="number"] {
+  select, input[type="text"], input[type="date"], input[type="search"], input[type="url"], input[type="number"], input[type="email"], input[type="time"] {
     width: 100%; padding: 12px 14px; border-radius: var(--radius-sm); border: 1.5px solid var(--border);
     font-size: 16px; background: var(--surface); color: var(--text); min-height: 46px; font-family: inherit;
   }
@@ -231,6 +231,20 @@
   table.spec td { vertical-align: top; padding: 10px; border-top: 1px solid var(--border); }
   .spec-view main, body.spec-view main { max-width: none; }
 
+  /* ---- v5: date picker, organisation panel ---- */
+  .sheet { max-height: 90vh; overflow-y: auto; }
+  .dp { border: 1.5px solid var(--border); border-radius: var(--radius-sm); padding: 8px; background: var(--surface); }
+  .dp-head { display: flex; align-items: center; justify-content: space-between; font-weight: 700; color: var(--primary-dark); }
+  .dp-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; text-align: center; }
+  .dp-dow { font-size: 12px; color: var(--text-muted); padding: 4px 0; }
+  .dp-day { min-height: 42px; border: none; background: none; border-radius: 999px; font: inherit; color: var(--text); cursor: pointer; padding: 0; }
+  .dp-day.today { box-shadow: inset 0 0 0 1.5px var(--primary); }
+  .dp-day.on { background: var(--primary); color: #fff; font-weight: 700; }
+  .dp-mode { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  .dp-times { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
+  .dp-times label { font-size: 12px; color: var(--text-muted); }
+  .dp-row { border-top: 1px solid var(--border); padding: 10px 0 2px; margin-top: 8px; }
+
   @media (prefers-reduced-motion: reduce) { .confirm-check circle, .confirm-check path { animation: none; stroke-dashoffset: 0; } .icon-btn.spin { animation: none; } }
 </style>
 </head>
@@ -272,9 +286,12 @@
 
 const S = {
   url: '', key: '', me: '', cfg: {}, members: [], products: [], levels: [], facilitators: [], orgs: [], trainings: [], receipts: [],
-  lists: { paymentMode: [] }, idx: {}, ui: {}
+  lists: { paymentMode: [], orgType: [], trainingCategory: [] }, idx: {}, ui: {}
 };
-const REG = { routes: {}, homeTabs: [], homeBanners: [], addMenu: [], settingsItems: [], deviceRows: [], hooks: { chrome: [], url: [] }, acts: {} };
+const REG = { routes: {}, homeTabs: [], homeBanners: [], addMenu: [], settingsItems: [], deviceRows: [], hooks: { chrome: [], url: [] }, acts: {}, slots: {}, wire: [], pageCards: [], formChecks: [] };
+// Feature blocks add form parts, form behaviour and training-page cards through these.
+const slot = (name, t, isNew) => (REG.slots[name] || []).map(f => f(t, isNew)).join('');
+const onSlot = (name, f) => { (REG.slots[name] = REG.slots[name] || []).push(f); };
 const TYPES = ['Client-specific', 'Open batch'];
 const MODES = ['Online', 'In-person'];
 const STATUSES = ['Planned', 'Confirmed', 'Delivered', 'Cancelled'];
@@ -625,7 +642,7 @@ function trnRowHtml(t, o) {
   const c = calc(t);
   const facs = facList(t);
   return '<a class="row" href="#/training/' + escA(t['Training ID']) + '"><div class="row-top"><div style="min-width:0"><div class="row-title">' + esc(clientLabel(t)) + '</div>'
-    + '<div class="row-sub">' + esc(productName(t['Product ID'])) + ' · ' + esc(dateRange(t)) + ' · ' + esc(t['Mode']) + '</div>'
+    + '<div class="row-sub">' + slot('rowPrefix', t) + esc(productName(t['Product ID'])) + ' · ' + esc(dateRange(t)) + ' · ' + esc(t['Mode']) + '</div>'
     + '<div class="row-sub">' + (facs.length ? esc(facs.join(', ')) : 'No facilitator yet') + '</div>'
     + (o.note ? '<div class="small ' + (o.noteClass || 'muted') + '" style="margin-top:2px">' + esc(o.note) + '</div>' : '') + '</div>'
     + '<div class="row-tags" style="margin:0;justify-content:flex-end">' + statusBadge(t['Status']) + (o.fee ? feeBadge(c) : '') + (o.pending && c.pending > 0 ? '<span class="badge">' + esc(rupees(c.pending)) + '</span>' : '') + '</div></div></a>';
@@ -733,7 +750,7 @@ REG.homeTabs.push({ id: 'all', label: 'All trainings', order: 4, render: f05_ren
 function f05_count() { return ['status', 'product', 'fac'].filter(k => F05[k]).length; }
 function f05_match(t) {
   if (F05.q) {
-    const hay = [clientLabel(t), productName(t['Product ID']), t['Facilitators'], t['Invoice No'], t['Venue']].join(' ').toLowerCase();
+    const hay = [clientLabel(t), productName(t['Product ID']), t['Facilitators'], t['Invoice No'], t['Venue'], t['Notes']].join(' ').toLowerCase();
     if (!F05.q.toLowerCase().split(/\s+/).filter(Boolean).every(w => hay.indexOf(w) >= 0)) return false;
   }
   if (F05.status && t['Status'] !== F05.status) return false;
@@ -794,7 +811,7 @@ REG.routes.training = function (args) {
   const future = t['Start Date'] > todayStr();
   const kv = rows => '<dl class="kv">' + rows.map(r => '<dt>' + r[0] + '</dt><dd>' + r[1] + '</dd>').join('') + '</dl>';
   const hrs = t['Hours'];   // F15: the training's own hours
-  const details = [['Dates', esc(dateRange(t))]].concat(/^[1-9]\d*$/.test(String(hrs || '').trim()) ? [['Duration', plural(parseInt(hrs, 10), 'hour')]] : []).concat([['Mode', esc(t['Mode']) + (t['Venue'] ? ' · ' + esc(t['Venue']) : '')],
+  const details = [['Dates', REG.datesHtml ? REG.datesHtml(t) : esc(dateRange(t))]].concat(validHours(hrs) ? [['Duration', plural(Number(hrs), 'hour')]] : []).concat([['Mode', esc(t['Mode']) + (t['Venue'] ? ' · ' + esc(t['Venue']) : '')],
     ['Facilitators', facs.length ? facs.map(n => { const f = S.idx.fac[n]; return esc(n) + (f ? ' <span class="muted small">L' + esc(f['Level']) + '</span>' : ''); }).join('<br>') : '—'],
     ['Participants', (t['Actual Participants'] !== '' ? esc(t['Actual Participants']) + ' attended' : (t['Expected Participants'] !== '' ? esc(t['Expected Participants']) + ' expected' : '—'))]]);
   const fee = free ? [['Fee', 'Free']] : [
@@ -808,10 +825,11 @@ REG.routes.training = function (args) {
   if (t['Folder Link']) links.push('<a href="' + escA(t['Folder Link']) + '" target="_blank" rel="noopener">Folder</a>');
   const html = (t['Status'] === 'Cancelled' && c.received > 0 ? '<div class="banner soft">Money was received for this training. Any refund is handled in Tally.</div>' : '')
     + '<div class="card"><div class="org-name">' + esc(clientLabel(t)) + '</div><div>' + esc(productName(t['Product ID'])) + '</div>'
-    + '<div class="badges">' + statusBadge(t['Status']) + feeBadge(c) + (t['Training Type'] === 'Open batch' ? '<span class="badge tag">Open batch</span>' : '') + '</div>'
+    + '<div class="badges">' + statusBadge(t['Status']) + feeBadge(c) + (t['Training Type'] === 'Open batch' ? '<span class="badge tag">Open batch</span>' : '') + slot('badge', t) + '</div>'
     + '<div class="field-label" style="margin:12px 0 8px">Change status</div><div style="display:flex;flex-wrap:wrap;gap:8px">'
     + STATUSES.map(st => '<button class="chip' + (st === t['Status'] ? ' selected' : '') + (st === 'Delivered' && future ? ' disabled' : '') + '" data-act="f06.status" data-id="' + escA(id) + '" data-v="' + escA(st) + '">' + esc(st) + '</button>').join('') + '</div></div>'
     + '<div class="card">' + kv(details) + '</div>'
+    + REG.pageCards.map(f => f(t)).join('')
     + '<div class="card"><div class="card-title">Fee</div>' + kv(fee) + '</div>'
     + (free ? '' : '<div class="card"><div class="card-title">Receipts</div>' + (rec.length ? rec.map(r => '<div class="int"><div class="int-top"><div><b>' + esc(rupees(num(r['Amount']))) + '</b> · ' + esc(fmtD(r['Received On'])) + (r['Mode'] ? ' · ' + esc(r['Mode']) : '') + '</div>'
       + '<a class="link-btn int-edit" href="#/edit-receipt/' + escA(r['Receipt ID']) + '">Edit</a></div>'
@@ -825,6 +843,7 @@ REG.routes.training = function (args) {
 async function f06_save(id, fields) {
   const d = await api('updateTraining', { by: S.me, trainingId: id, fields: fields }, true);
   upsert(S.trainings, 'Training ID', d.training); reindex(); REG.routes.training([id]);
+  if (d.calendarWarning) throw new Error(d.calendarWarning);
 }
 REG.acts['f06.status'] = async el => {
   const id = el.dataset.id, st = el.dataset.v, t = S.idx.trn[id];
@@ -871,9 +890,11 @@ function trnFormHtml(t, isNew, startStatus) {
   const basis = t['Fee Basis'] || '';
   return '<div class="card trn-form">'
     + fChips('Training Type', 'Type', TYPES, { req: true, value: type })
+    + slot('afterType', t, isNew)
     + fCombo('Org ID', 'Client', orgItems, { req: type === 'Client-specific', value: t['Org ID'] ? resolveOrgId(t['Org ID']) : '', placeholder: 'Search clients' })
+    + slot('afterClient', t, isNew)
     + fChoice('Product ID', 'Product', trnProductOptions(t['Product ID']), { req: true, value: t['Product ID'] })
-    + '<div class="two">' + fDate('Start Date', 'Starts on', { req: true, value: t['Start Date'] }) + fDate('End Date', 'Ends on', { req: true, value: t['End Date'] || t['Start Date'] }) + '</div>'
+    + slot('dates', t, isNew)
     + fText('Hours', 'Hours', { req: true, value: t['Hours'], type: 'number' })
     + fChips('Mode', 'Mode', MODES, { req: true, value: t['Mode'] })
     + fText('Venue', 'Venue', { value: t['Venue'], hidden: t['Mode'] !== 'In-person' })
@@ -887,6 +908,7 @@ function trnFormHtml(t, isNew, startStatus) {
     + fText('Feedback Link', 'Feedback link', { value: t['Feedback Link'], type: 'url', placeholder: 'https://' })
     + fText('Folder Link', 'Folder link', { value: t['Folder Link'], type: 'url', placeholder: 'https://' })
     + fText('Feedback Summary', 'Feedback summary', { value: t['Feedback Summary'], area: true, rows: 3, hidden: status !== 'Delivered' })
+    + slot('end', t, isNew)
     + '</div>';
 }
 function trnWire(root, isNew) {
@@ -916,17 +938,11 @@ function trnWire(root, isNew) {
     setReq(W('Expected Participants'), basis === 'Per participant');
     setReq(W('Actual Participants'), status === 'Delivered' && basis === 'Per participant');
     setReq(W('Invoice Date'), !free && !!val('Invoice No'));
-    const ed = $('[data-k]', W('End Date')); ed.min = val('Start Date') || '';
-  }
-  let endTouched = !isNew && !!val('End Date') && val('End Date') > val('Start Date');   // F14
-  function syncEnd() {                                                                    // F14
-    const s = val('Start Date'), e = val('End Date');
-    if (s && (!endTouched || !e || e < s)) setVal('End Date', s);
   }
   function onProduct() {
     const p = S.idx.prod[val('Product ID')];
     if (isNew && p) {
-      if (/^[1-9]\d*$/.test(String(p['Default Duration (Hours)'] || '').trim())) setVal('Hours', String(parseInt(p['Default Duration (Hours)'], 10)));   // F15
+      if (validHours(p['Default Duration (Hours)'])) setVal('Hours', String(Number(p['Default Duration (Hours)'])));   // F15
       if (MODES.indexOf(p['Default Mode']) >= 0) setChip('Mode', p['Default Mode']);
       if (BASES.indexOf(p['Default Fee Basis']) >= 0) setChip('Fee Basis', p['Default Fee Basis']);
       setVal('Fee Amount', p['Default Fee Basis'] === 'Free' ? '' : (p['Default Fee Amount'] || ''));
@@ -942,8 +958,6 @@ function trnWire(root, isNew) {
   });
   root.addEventListener('change', ev => {
     if (ev.target.closest('.field[data-f="Product ID"]')) onProduct();
-    else if (ev.target.closest('.field[data-f="Start Date"]')) { syncEnd(); refresh(); }   // F14
-    else if (ev.target.closest('.field[data-f="End Date"]')) { endTouched = true; refresh(); }   // F14
   });
   root.addEventListener('input', ev => { if (ev.target.closest('.field[data-f="Invoice No"]')) refresh(); });
   root.addEventListener('combochange', ev => {
@@ -954,6 +968,7 @@ function trnWire(root, isNew) {
     facRefresh();
   });
   refresh(); facRefresh();
+  REG.wire.forEach(f => f(root, isNew));
 }
 function trnCollect(root) {
   const f = readForm(root);
@@ -961,13 +976,228 @@ function trnCollect(root) {
   if (f['Fee Basis'] === 'Free') { f['Fee Amount'] = ''; f['Invoice No'] = ''; f['Invoice Date'] = ''; }
   return f;
 }
+function validHours(v) { const x = String(v === undefined || v === null ? '' : v).trim(); return /^\d+(\.\d{1,2})?$/.test(x) && Number(x) > 0; }   // F15
 function trnCheck(f) {
   if (f['Invoice No'] && !f['Invoice Date']) return 'Please add the invoice date.';
-  if (f['Start Date'] && !f['End Date']) return 'Please add the end date.';   // F14
-  if (f['Start Date'] && f['End Date'] && f['End Date'] < f['Start Date']) return 'The end date cannot be earlier than the start date.';
-  if (!/^[1-9]\d*$/.test(String(f['Hours'] || '').trim())) return 'Please enter the training hours as a whole number, 1 or more.';   // F15
+  if (!validHours(f['Hours'])) return 'Please enter the training hours as a number above 0, with up to 2 decimals.';   // F15
+  for (const c of REG.formChecks || []) { const msg = c(f); if (msg) return msg; }
   return '';
 }
+
+
+/* ==== BEGIN F17 — Training category ========================================= */
+/* @spec F17
+ * Feature: Training category
+ * Status: New in v5
+ * Screen: New training and Edit training forms; Training page; lists
+ * Delta: New required choice between Training and Awareness (more values can be added in the company sheet, Lists > Training Category). Separate from Type (Client-specific / Open batch).
+ * Validations: Form: one category must be chosen. Server checks: the value must be in Lists > Training Category.
+ * Calculations: Picked on each training; not pre-filled from the product [CONFIRMED]. A training saved before v5 has no category and reads as Training; it is saved on the next edit [CONFIRMED].
+ * Dependencies: Trainings: Category; Lists (company sheet): Training Category; Insights (View by Category).
+ * @end */
+function f17_of(t) { return t['Category'] || 'Training'; }
+onSlot('afterType', (t, isNew) => {
+  const list = S.lists.trainingCategory.slice(), cur = isNew ? '' : f17_of(t);
+  if (cur && list.indexOf(cur) < 0) list.push(cur);
+  return fChoice('Category', 'Category', list, { req: true, value: cur });
+});
+onSlot('badge', t => '<span class="badge tag">' + esc(f17_of(t)) + '</span>');
+onSlot('rowPrefix', t => f17_of(t) === 'Training' ? '' : esc(f17_of(t)) + ' · ');
+/* ==== END F17 ================================================================ */
+
+/* ==== BEGIN F18 — Notes ===================================================== */
+/* @spec F18
+ * Feature: Training notes
+ * Status: New in v5
+ * Screen: New training and Edit training forms; Training page; All trainings search
+ * Delta: New optional multi-line Notes field on each training, shown on the training page and included in the search.
+ * Validations: Form: up to 2,000 characters. Server checks: the same.
+ * Calculations: Line breaks are kept [CONFIRMED]. Notes are never sent to Insights or written into the calendar entry [CONFIRMED].
+ * Dependencies: Trainings: Notes; F05 (search).
+ * @end */
+onSlot('end', t => fText('Notes', 'Notes', { value: t['Notes'], area: true, rows: 3 }));
+REG.wire.push(root => { const x = $('[data-k="Notes"]', root); if (x) x.maxLength = 2000; });
+REG.pageCards.push(t => t['Notes'] ? '<div class="card"><div class="card-title">Notes</div><div class="about-text">' + esc(t['Notes']) + '</div></div>' : '');
+/* ==== END F18 ================================================================ */
+
+/* ==== BEGIN F19 — New organisation from the training form =================== */
+/* @spec F19
+ * Feature: Add organisation from the training form
+ * Status: New in v5
+ * Screen: New training and Edit training forms > Client > + New organisation
+ * Delta: New small panel to add a client to the Org Master without leaving the training. What was typed on the training form is kept, and the new organisation is selected as the client. Reuse the Partnerships rules for numbering, stamps and duplicates.
+ * Validations: Form: name (up to 120 characters) and type are required; type comes from the Org Master list; city, state and website are optional. Server checks: the same; a website gets https:// when missing.
+ * Calculations: If an organisation with the same name or website domain exists, the panel offers to use it or add anyway [CONFIRMED]. The organisation is saved as soon as it is added, even if the training is then not saved [CONFIRMED]. No engagement is created in Partnerships [CONFIRMED]. Org ID, Record Status and the Created and Updated stamps are set as in Partnerships [CONFIRMED].
+ * Dependencies: Orgs, Lists (Org Type), Config (Next Org Number) in the Org Master, which needs edit access; server action addOrg.
+ * @end */
+onSlot('afterClient', () => '<div style="margin:-12px 0 12px"><button type="button" class="link-btn" data-act="f19.open">+ New organisation</button></div>');
+// The open search list covers the link below it, so the same action is also the last line of the list.
+['input', 'focusin'].forEach(ev => document.addEventListener(ev, e => {
+  if (!e.target.classList.contains('combo-in') || !e.target.closest('.field[data-f="Org ID"]')) return;
+  $('.combo-list', e.target.closest('.combo')).insertAdjacentHTML('beforeend', '<div class="combo-empty"><button type="button" class="link-btn" data-act="f19.open">+ New organisation</button></div>');
+}));
+REG.acts['f19.open'] = () => {
+  const box = $('.field[data-f="Org ID"] .combo');
+  const typed = box && !$('[data-k]', box).value ? $('.combo-in', box).value.trim() : '';
+  openSheet('<div class="card-title">New organisation</div><div id="f19form">'
+    + fText('Org Name', 'Name', { req: true, value: typed }) + fChoice('Org Type', 'Type', S.lists.orgType, { req: true })
+    + fText('City', 'City', {}) + fText('State', 'State', {}) + fText('Website', 'Website', { type: 'url', placeholder: 'https://' })
+    + '</div><div id="f19dups"></div><div class="small overdue" id="f19err" style="margin-bottom:10px"></div>'
+    + '<button type="button" class="btn btn-primary" id="f19save">Add organisation</button><button type="button" class="btn" data-act="core.closeSheet" id="f19cancel">Cancel</button>');
+  $('#f19cancel').addEventListener('click', closeSheet);
+  $('#f19save').addEventListener('click', () => f19_save(false));
+};
+function f19_select(org) {
+  const box = $('.field[data-f="Org ID"] .combo');
+  upsert(S.orgs, 'Org ID', org); reindex();
+  const items = COMBOS[box.dataset.combo];
+  if (!items.some(i => i.v === org['Org ID'])) items.push({ v: org['Org ID'], l: org['Org Name'], s: [org['Org Type'], org['City']].filter(Boolean).join(' · ') });
+  closeSheet(); comboPick(box, org['Org ID']);
+}
+async function f19_save(force) {
+  const root = $('#f19form'), err = $('#f19err'), btn = $('#f19save');
+  err.textContent = '';
+  const miss = validateForm(root); if (miss) { err.textContent = miss; return; }
+  const label = btn.textContent; btn.disabled = true; btn.textContent = 'Saving…';
+  try {
+    const d = await api('addOrg', { by: S.me, fields: readForm(root), force: force }, true);
+    if (!root.isConnected) { if (d.org) { upsert(S.orgs, 'Org ID', d.org); reindex(); } return; }
+    if (d.duplicates) {
+      const host = $('#f19dups');
+      host.innerHTML = '<div class="dupbox"><div class="small" style="margin-bottom:8px">This may already exist:</div>'
+        + d.duplicates.map((o, i) => '<button type="button" class="btn" data-i="' + i + '">Use ' + esc(o['Org Name']) + (o['City'] ? ' · ' + esc(o['City']) : '') + '</button>').join('')
+        + '<button type="button" class="link-btn" id="f19force">Add anyway</button></div>';
+      $$('[data-i]', host).forEach(b => b.addEventListener('click', () => f19_select(d.duplicates[+b.dataset.i])));
+      $('#f19force').addEventListener('click', () => f19_save(true));
+    } else { f19_select(d.org); toast('Organisation added.'); }
+  } catch (e) { err.textContent = e.message; }
+  finally { btn.disabled = false; btn.textContent = label; }
+}
+/* ==== END F19 ================================================================ */
+
+/* ==== BEGIN F20 — Training dates and times ================================== */
+/* @spec F20
+ * Feature: Training dates and times
+ * Status: New in v5 (replaces the Starts on and Ends on fields)
+ * Screen: New training and Edit training forms; Training page
+ * Delta: New month calendar: tap dates to add or remove them, gaps included. One timing applies to all dates (Full day or From and To); a link lets some dates differ. Start Date and End Date are no longer typed. Design fresh; do not reuse the two date inputs.
+ * Validations: Form: at least one date. A set time needs both From and To, with To later than From; no session crosses midnight. Server checks: the same.
+ * Calculations: Sessions are stored one per date, separated by "; ": the date alone for a full day, or the date and HH:mm-HH:mm [CONFIRMED]. Start Date is the first date and End Date the last, set by the server [CONFIRMED]. A training saved before v5 opens with every date from Start Date to End Date selected as Full day [CONFIRMED]. Hours is not used to work out dates or times [CONFIRMED]. The training page lists each date when there are gaps or set times, otherwise the date range [CONFIRMED].
+ * Dependencies: Trainings: Sessions, Start Date, End Date; F22 (calendar entries).
+ * @end */
+const F20_DAY = 86400000;
+function f20_iso(ms) { return new Date(ms).toISOString().slice(0, 10); }
+function f20_parse(t) {
+  const out = {};
+  String(t['Sessions'] || '').split(';').map(x => x.trim()).filter(Boolean).forEach(x => {
+    const m = /^(\d{4}-\d{2}-\d{2})(?:\s+(\d{2}:\d{2})-(\d{2}:\d{2}))?$/.exec(x);
+    if (m) out[m[1]] = { timed: !!m[2], from: m[2] || '', to: m[3] || '' };
+  });
+  if (!Object.keys(out).length && t['Start Date']) {
+    const end = parseD(t['End Date'] || t['Start Date']);
+    for (let d = parseD(t['Start Date']), n = 0; d <= end && n < 366; d += F20_DAY, n++) out[f20_iso(d)] = { timed: false, from: '', to: '' };
+  }
+  return out;
+}
+function f20_text(days) { return Object.keys(days).sort().map(d => d + (days[d].timed ? ' ' + days[d].from + '-' + days[d].to : '')).join('; '); }
+function f20_same(a, b) { return a.timed === b.timed && (!a.timed || (a.from === b.from && a.to === b.to)); }
+onSlot('dates', t => fieldWrap('Sessions', labelHtml('Training dates', true) + '<input type="hidden" data-k="Sessions" value="' + escA(f20_text(f20_parse(t))) + '"><div class="f20"></div>', { req: true }));
+REG.wire.push(root => {
+  const field = $('.field[data-f="Sessions"]', root); if (!field) return;
+  const host = $('.f20', field), input = $('[data-k]', field);
+  const days = f20_parse({ Sessions: input.value });
+  const sorted = () => Object.keys(days).sort();
+  const first = sorted()[0];
+  const common = Object.assign({ timed: false, from: '', to: '' }, first ? days[first] : {});
+  let each = sorted().some(d => !f20_same(days[d], common));
+  let month = (first || todayStr() || f20_iso(Date.now())).slice(0, 7);
+  const save = () => { input.value = f20_text(days); };
+  const times = (s, date) => '<div class="dp-times"><div><label>From</label><input type="time" data-t="from" data-d="' + date + '" value="' + escA(s.from) + '"></div><div><label>To</label><input type="time" data-t="to" data-d="' + date + '" value="' + escA(s.to) + '"></div></div>';
+  const mode = (s, date) => '<div class="dp-mode">' + [['0', 'Full day'], ['1', 'Set time']].map(o => '<button type="button" class="chip' + (s.timed === (o[0] === '1') ? ' selected' : '') + '" data-mode="' + o[0] + '" data-d="' + date + '">' + o[1] + '</button>').join('') + '</div>' + (s.timed ? times(s, date) : '');
+  function draw() {
+    const y = +month.slice(0, 4), m = +month.slice(5, 7) - 1;
+    const lead = (new Date(Date.UTC(y, m, 1)).getUTCDay() + 6) % 7, len = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+    let cells = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map(d => '<div class="dp-dow">' + d + '</div>').join('') + '<div></div>'.repeat(lead);
+    for (let i = 1; i <= len; i++) {
+      const d = month + '-' + String(i).padStart(2, '0');
+      cells += '<button type="button" class="dp-day' + (days[d] ? ' on' : '') + (d === todayStr() ? ' today' : '') + '" data-day="' + d + '" aria-pressed="' + !!days[d] + '" aria-label="' + escA(fmtD(d)) + '">' + i + '</button>';
+    }
+    const n = sorted().length;
+    host.innerHTML = '<div class="dp"><div class="dp-head"><button type="button" class="icon-btn" data-mv="-1" aria-label="Previous month">&#8249;</button><span>' + MON[m] + ' ' + y + '</span><button type="button" class="icon-btn" data-mv="1" aria-label="Next month">&#8250;</button></div><div class="dp-grid">' + cells + '</div></div>'
+      + '<div class="small muted" style="margin-top:6px">' + (n ? plural(n, 'date') + ': ' + esc(sorted().map(d => (+d.slice(8)) + ' ' + MON[+d.slice(5, 7) - 1]).join(', ')) : 'Tap the training dates.') + '</div>'
+      + (each && n > 1 ? sorted().map(d => '<div class="dp-row"><b>' + esc(fmtD(d)) + '</b>' + mode(days[d], d) + '</div>').join('') : mode(common, ''))
+      + (n > 1 ? '<button type="button" class="link-btn" data-each="1">' + (each ? 'Same time on all days' : 'Different time on some days') + '</button>' : '');
+  }
+  const applyCommon = () => sorted().forEach(d => { days[d] = Object.assign({}, common); });
+  host.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.mv) { const x = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7) - 1 + +b.dataset.mv, 1)); month = x.toISOString().slice(0, 7); }
+    else if (b.dataset.day) {
+      const d = b.dataset.day;
+      if (days[d]) delete days[d]; else days[d] = Object.assign({}, common);
+      if (sorted().length < 2 && each) { each = false; const k = sorted()[0]; if (k) Object.assign(common, days[k]); }
+    } else if (b.dataset.mode !== undefined) {
+      const s = b.dataset.d ? days[b.dataset.d] : common; s.timed = b.dataset.mode === '1';
+      if (!b.dataset.d) applyCommon();
+    } else if (b.dataset.each) {
+      each = !each;
+      if (!each) { const k = sorted()[0]; Object.assign(common, days[k]); applyCommon(); }
+    } else return;
+    save(); draw();
+  });
+  const onTime = e => {
+    const i = e.target; if (!i.dataset.t) return;
+    const s = i.dataset.d ? days[i.dataset.d] : common; s[i.dataset.t] = i.value;
+    if (!i.dataset.d) applyCommon();
+    save();
+  };
+  host.addEventListener('input', onTime); host.addEventListener('change', onTime);
+  draw();
+});
+REG.formChecks.push(f => {
+  if (f['Sessions'] === undefined) return '';
+  const bad = String(f['Sessions']).split('; ').filter(Boolean).find(x => {
+    const rest = x.slice(10).trim(); if (!rest) return false;
+    const m = /^(\d{2}:\d{2})-(\d{2}:\d{2})$/.exec(rest);
+    return !m || m[2] <= m[1];
+  });
+  return bad ? 'For ' + fmtD(bad) + ', enter both From and To, with To later than From.' : '';
+});
+REG.datesHtml = t => {
+  const days = f20_parse(t), keys = Object.keys(days).sort();
+  const gaps = keys.length > 1 && (parseD(keys[keys.length - 1]) - parseD(keys[0])) / F20_DAY + 1 !== keys.length;
+  if (!gaps && !keys.some(d => days[d].timed)) return esc(dateRange(t));
+  return keys.map(d => esc(fmtD(d)) + (days[d].timed ? ' <span class="muted small">' + esc(days[d].from + '–' + days[d].to) + '</span>' : '')).join('<br>');
+};
+/* ==== END F20 ================================================================ */
+
+/* ==== BEGIN F21 — Delete training =========================================== */
+/* @spec F21
+ * Feature: Delete training
+ * Status: New in v5
+ * Screen: Training page > Edit > Delete this training
+ * Delta: New delete link with a confirmation, for entries made by mistake. The row moves to the Deleted tab and can be restored by hand in the sheet. Cancel stays for real trainings that did not happen.
+ * Validations: Form: not allowed while the training has receipts. Server checks: the same.
+ * Calculations: The row is moved to the Deleted tab with Deleted On and Deleted By [CONFIRMED]. Its calendar entries for today and later are removed [CONFIRMED]. A deleted Training ID is not issued again [CONFIRMED].
+ * Dependencies: Trainings; Deleted; Receipts; F22; server action deleteTraining.
+ * @end */
+onSlot('editFoot', t => '<div class="center"><button type="button" class="link-btn overdue" data-act="f21.ask" data-id="' + escA(t['Training ID']) + '">Delete this training</button></div>');
+REG.acts['f21.ask'] = el => {
+  const id = el.dataset.id;
+  if ((S.idx.recByTrn[id] || []).length) { openSheet('<div class="card-title">This training has receipts</div><p>Delete its receipts first, or change the status to Cancelled.</p><button class="btn" data-act="core.closeSheet">OK</button>'); }
+  else openSheet('<div class="card-title">Delete this training?</div><button class="btn btn-primary" data-act="f21.yes" data-id="' + escA(id) + '">Yes, delete it</button><button class="btn" data-act="core.closeSheet">Keep it</button>');
+  $$('.sheet [data-act="core.closeSheet"]').forEach(b => b.addEventListener('click', closeSheet));
+};
+REG.acts['f21.yes'] = async el => {
+  const id = el.dataset.id; closeSheet();
+  try {
+    const d = await api('deleteTraining', { by: S.me, trainingId: id }, true);
+    S.trainings = S.trainings.filter(x => x['Training ID'] !== d.deleted); reindex();
+    confirmed('Deleted.', ''); replace('home');
+    if (d.calendarWarning) toast(d.calendarWarning);
+  } catch (err) { toast(err.message); }
+};
+/* ==== END F21 ================================================================ */
 
 /* ==== BEGIN F07 — Add training ============================================== */
 /* @spec F07
@@ -996,6 +1226,7 @@ REG.routes['new-training'] = function () {
       upsert(S.trainings, 'Training ID', d.training); reindex();
       confirmed('Saved.', 'The training is on the list.');
       replace('training/' + d.training['Training ID']);
+      if (d.calendarWarning) toast(d.calendarWarning);
     });
   });
 };
@@ -1017,6 +1248,7 @@ REG.routes['edit-training'] = function (args) {
   if (!t) { show('<div class="empty">That training could not be found.</div>'); return; }
   show(trnFormHtml(t, false, STATUSES.indexOf(args[1]) >= 0 ? args[1] : ''), '<button class="btn btn-primary" id="f10save">Save changes</button>');
   trnWire($('.trn-form'), false);
+  $('#view').insertAdjacentHTML('beforeend', slot('editFoot', t));
   $('#f10save').addEventListener('click', () => {
     const root = $('#view'); const miss = validateForm(root);
     if (miss) { barError(miss); return; }
@@ -1027,6 +1259,7 @@ REG.routes['edit-training'] = function (args) {
       upsert(S.trainings, 'Training ID', d.training); reindex();
       confirmed('Saved.', 'The training is up to date.');
       replace('training/' + t['Training ID']);
+      if (d.calendarWarning) toast(d.calendarWarning);
     });
   });
 };
@@ -1139,6 +1372,7 @@ REG.routes.facilitator = function (args) {
   show('<div class="card">' + fText('Name', 'Name', { req: true, value: f['Name'] })
     + fChoice('Level', 'Level', lv, { req: true, value: f['Level'] }) + '<div class="small muted" id="f09desc" style="margin:-8px 0 18px"></div>'
     + (isNew ? '' : fChips('Active', 'Active', ['Yes', 'No'], { req: true, value: isYes(f['Active']) ? 'Yes' : 'No' }))
+    + fText('Email', 'Email', { value: f['Email'], type: 'email', placeholder: 'For calendar invites' })
     + fText('Notes', 'Notes', { value: f['Notes'], area: true, rows: 3 }) + '</div>',
     '<button class="btn btn-primary" id="f09save">' + (isNew ? 'Add facilitator' : 'Save changes') + '</button>');
   if (locked) { const i = $('input[data-k="Name"]'); i.disabled = true; i.insertAdjacentHTML('afterend', '<div class="small muted" style="margin-top:6px">This name is on trainings, so it stays as it is.</div>'); }
@@ -1148,12 +1382,13 @@ REG.routes.facilitator = function (args) {
     const root = $('#view'); const miss = validateForm(root);
     if (miss) { barError(miss); return; }
     const v = readForm(root);
+    if (v['Email'] && !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(v['Email'])) { barError('Please enter one valid email address.'); return; }
     runSave($('#f09save'), async () => {
       if (isNew) {
-        const d = await api('addFacilitator', { by: S.me, name: v['Name'], level: v['Level'], notes: v['Notes'] }, true);
+        const d = await api('addFacilitator', { by: S.me, name: v['Name'], level: v['Level'], notes: v['Notes'], email: v['Email'] }, true);
         S.facilitators.push(d.facilitator);
       } else {
-        const d = await api('updateFacilitator', { by: S.me, name: f['Name'], fields: { Name: v['Name'], Level: v['Level'], Active: v['Active'], Notes: v['Notes'] } }, true);
+        const d = await api('updateFacilitator', { by: S.me, name: f['Name'], fields: { Name: v['Name'], Level: v['Level'], Active: v['Active'], Notes: v['Notes'], Email: v['Email'] } }, true);
         upsert(S.facilitators, 'Name', d.facilitator);
         if (d.previousName !== d.facilitator['Name']) S.facilitators = S.facilitators.filter(x => x['Name'] !== d.previousName);
       }
@@ -1272,32 +1507,32 @@ const FEATURE_SPEC = [
  },
  {
   "feature": "All trainings",
-  "status": "New",
+  "status": "Modified in v5",
   "screen": "Home > All trainings",
   "delta": "New home tab listing every training with a search box and filters for status, product and facilitator.",
   "validations": "Form: none; every filter is optional.",
-  "calculations": "Search matches client, product, facilitators, invoice number and venue, ignoring case; several words must all match [CONFIRMED]. The filters combine with AND [CONFIRMED]. The Facilitator filter lists every facilitator, active or not, and matches trainings they are on [CONFIRMED]. The list is sorted by Start Date, newest first, and shows 60 rows at a time [CONFIRMED].",
+  "calculations": "Search matches client, product, facilitators, invoice number, venue and notes, ignoring case; several words must all match [CONFIRMED]. The filters combine with AND [CONFIRMED]. The Facilitator filter lists every facilitator, active or not, and matches trainings they are on [CONFIRMED]. The list is sorted by Start Date, newest first, and shows 60 rows at a time [CONFIRMED].",
   "dependencies": "Trainings; Products; Facilitators; Orgs (Org Master); F06 (row opens the training page).",
   "id": "F05"
  },
  {
   "feature": "Training page and status change",
-  "status": "Modified in v3",
+  "status": "Modified in v5",
   "screen": "Training page (opened from any list)",
   "delta": "New screen showing one training: client, product, dates, mode, venue, facilitators, participants, fee, invoice, received and pending amounts, receipts, links and feedback summary. The status can be changed from here. In v3 the product's duration in hours is shown under the dates.",
   "validations": "Form: none on the page itself. Delivered is greyed out while the training has not started. The server checks every status change.",
-  "calculations": "Tapping Planned saves at once. Tapping Confirmed saves at once when a facilitator is already on the training, otherwise the edit form opens with Confirmed chosen so a facilitator can be added [CONFIRMED]. Tapping Delivered opens the edit form with Delivered chosen so the actual participants, links and summary can be added [CONFIRMED]. Tapping Cancelled asks for confirmation first and keeps all receipts [CONFIRMED]. A cancelled training that has receipts shows a notice that money was received and that any refund is handled in Tally [CONFIRMED]. Duration is the product's Default Duration (Hours) from the Products tab, shown only when it is a whole number above 0 [CONFIRMED]. Total fee shows as an estimate until the actual participants are filled for a Per participant fee [CONFIRMED]. The pending age is shown for delivered trainings with an amount pending [CONFIRMED].",
+  "calculations": "Tapping Planned saves at once. Tapping Confirmed saves at once when a facilitator is already on the training, otherwise the edit form opens with Confirmed chosen so a facilitator can be added [CONFIRMED]. Tapping Delivered opens the edit form with Delivered chosen so the actual participants, links and summary can be added [CONFIRMED]. Tapping Cancelled asks for confirmation first and keeps all receipts [CONFIRMED]. A cancelled training that has receipts shows a notice that money was received and that any refund is handled in Tally [CONFIRMED]. Duration is the training's own Hours [CONFIRMED]. Total fee shows as an estimate until the actual participants are filled for a Per participant fee [CONFIRMED]. The pending age is shown for delivered trainings with an amount pending [CONFIRMED].",
   "dependencies": "Trainings; Receipts; Products; Facilitators; Orgs (Org Master); F07 and F10 (forms); F08 (receipts).",
   "id": "F06"
  },
  {
   "feature": "Add training",
-  "status": "Modified in v4",
+  "status": "Modified in v5",
   "screen": "Home > Add > New training",
-  "delta": "New form to schedule a training. Choosing the product pre-fills the mode, fee basis, fee amount and hours from the product's defaults (see F15), the end date follows the start date (see F14), and the facilitator picker lists the facilitators who are eligible for that product first.",
-  "validations": "Form: type, product, start date, mode and fee are required. Client is required for Client-specific and optional for Open batch. Venue shows only for In-person. Fee amount shows only when the fee is not Free. Expected participants are required for a Per participant fee. The end date is required and cannot be earlier than the start date. Hours is required, a whole number of 1 or more. The server repeats every check. Server checks: Product must be a Training product and Active (a saved training may keep a product that was made inactive later). Training Type must be Client-specific or Open batch. Client is required for Client-specific, optional for Open batch, and must exist in the Org Master (an archived client is replaced by its Archived To record). Start Date is required and valid; End Date is required, valid and not earlier than Start Date (see F14); Hours is a whole number of 1 or more (see F15). Mode must be Online or In-person. Venue is up to 120 characters and is cleared when Mode is Online. Facilitators must be names from the Facilitators tab, none twice, and only active ones unless already on this training; at least one is required when Status is Confirmed or Delivered. Status must be one of Planned, Confirmed, Delivered, Cancelled, and Delivered cannot be saved while Start Date is in the future. Expected Participants is a whole number of 1 or more, required for Per participant. Actual Participants is a whole number of 0 or more, required when Status is Delivered and Fee Basis is Per participant. Fee Basis must be Free, Per training or Per participant. Fee Amount is required for Per training and Per participant (above 0, at most 2 decimals) and is cleared when Free. Invoice No is up to 40 characters; Invoice Date is required when Invoice No is filled; both are cleared when Free. Feedback Link and Folder Link, if given, must be web addresses. Saved by must be an active member.",
-  "calculations": "New trainings start as Planned [CONFIRMED]. The end date is the start date for a one-day training and typed in for a longer one; the product's default duration in hours is not used to work out dates [CONFIRMED]. Eligible facilitators are active ones whose level is at or above the product's Minimum Facilitator Level; with no minimum, every active facilitator is eligible [CONFIRMED]. Facilitators below that level can still be added, with a notice [CONFIRMED]. Picking a different product on this form pre-fills the defaults again [CONFIRMED]. After saving, the training page opens [CONFIRMED]. Server: Training ID is the highest existing number plus 1, written as TRN- plus 4 digits, under a script lock [CONFIRMED]. New trainings start as Planned and Client-specific unless chosen otherwise [CONFIRMED]. Facilitators are stored as names separated by a comma and a space [CONFIRMED]. Created On/By are set on save and never changed [CONFIRMED]. A change saves only the fields sent; Actual Participants and Feedback Summary are kept as saved when the status moves away from Delivered [CONFIRMED]. Org ID is stored as the replacement record when the chosen client has been archived [CONFIRMED].",
-  "dependencies": "Trainings; Products and Members (company sheet); Facilitators; Levels; Orgs (Org Master); F02 to F06 (lists and page); F14; F15. Server: Trainings; Facilitators; Products, Members (company sheet); Orgs (Org Master).",
+  "delta": "New form to schedule a training. Choosing the product pre-fills the mode, fee basis, fee amount and hours from the product's defaults (see F15), dates are picked on a calendar (see F20), and the facilitator picker lists the facilitators who are eligible for that product first.",
+  "validations": "Form: type, category, product, at least one date, mode and fee are required. Client is required for Client-specific and optional for Open batch. Venue shows only for In-person. Fee amount shows only when the fee is not Free. Expected participants are required for a Per participant fee. Hours is required, above 0, with up to 2 decimals. The server repeats every check. Server checks: Product must be a Training product and Active (a saved training may keep a product that was made inactive later). Training Type must be Client-specific or Open batch. Client is required for Client-specific, optional for Open batch, and must exist in the Org Master (an archived client is replaced by its Archived To record). Sessions must hold at least one valid date (see F20); Start Date and End Date are set from it; Hours follows F15. Mode must be Online or In-person. Venue is up to 120 characters and is cleared when Mode is Online. Facilitators must be names from the Facilitators tab, none twice, and only active ones unless already on this training; at least one is required when Status is Confirmed or Delivered. Status must be one of Planned, Confirmed, Delivered, Cancelled, and Delivered cannot be saved while Start Date is in the future. Expected Participants is a whole number of 1 or more, required for Per participant. Actual Participants is a whole number of 0 or more, required when Status is Delivered and Fee Basis is Per participant. Fee Basis must be Free, Per training or Per participant. Fee Amount is required for Per training and Per participant (above 0, at most 2 decimals) and is cleared when Free. Invoice No is up to 40 characters; Invoice Date is required when Invoice No is filled; both are cleared when Free. Feedback Link and Folder Link, if given, must be web addresses. Saved by must be an active member.",
+  "calculations": "New trainings start as Planned [CONFIRMED]. Start and end dates come from the dates picked (see F20) [CONFIRMED]. Eligible facilitators are active ones whose level is at or above the product's Minimum Facilitator Level; with no minimum, every active facilitator is eligible [CONFIRMED]. Facilitators below that level can still be added, with a notice [CONFIRMED]. Picking a different product on this form pre-fills the defaults again [CONFIRMED]. After saving, the training page opens [CONFIRMED]. Server: Training ID is the highest existing number plus 1, written as TRN- plus 4 digits, under a script lock [CONFIRMED]. New trainings start as Planned and Client-specific unless chosen otherwise [CONFIRMED]. Facilitators are stored as names separated by a comma and a space [CONFIRMED]. Created On/By are set on save and never changed [CONFIRMED]. A change saves only the fields sent; Actual Participants and Feedback Summary are kept as saved when the status moves away from Delivered [CONFIRMED]. Org ID is stored as the replacement record when the chosen client has been archived [CONFIRMED].",
+  "dependencies": "Trainings; Products and Members (company sheet); Facilitators; Levels; Orgs (Org Master); F02 to F06 (lists and page); F15; F17 to F20; F22. Server: Trainings; Facilitators; Products, Members (company sheet); Orgs (Org Master).",
   "id": "F07"
  },
  {
@@ -1312,11 +1547,11 @@ const FEATURE_SPEC = [
  },
  {
   "feature": "Facilitators",
-  "status": "New",
+  "status": "Modified in v5",
   "screen": "Settings > Facilitators",
-  "delta": "New list of facilitators with a search box, and a form to add one or change a name, level, active flag or notes. Levels and what each means come from the Levels tab of the training sheet.",
-  "validations": "Form: name and level are required. The server checks the name is up to 80 characters, has no comma and is unique ignoring case and spaces, and that the level is in the Levels tab. Server checks: Name is required, up to 80 characters, has no comma, and is unique ignoring case and spaces. Level must be a level in the Levels tab. Active must be Yes or No. A name can be changed only while the facilitator is on no training. Saved by must be an active member.",
-  "calculations": "New facilitators are active [CONFIRMED]. When a level is chosen, its description from the Levels tab is shown [CONFIRMED]. The name is locked once the facilitator has been on any training; to change it, add a new facilitator and make the old one inactive [CONFIRMED]. An inactive facilitator stays on old trainings and is not offered for new ones [CONFIRMED]. Server: New facilitators are Active = Yes [CONFIRMED]. Names are stored on trainings exactly as written, so a facilitator who has been on any training keeps the name; to change it, add a new facilitator and make the old one inactive [CONFIRMED]. An inactive facilitator stays on old trainings but cannot be added to new ones [CONFIRMED].",
+  "delta": "New list of facilitators with a search box, and a form to add one or change a name, level, active flag, email or notes. Levels and what each means come from the Levels tab of the training sheet.",
+  "validations": "Form: name and level are required. The server checks the name is up to 80 characters, has no comma and is unique ignoring case and spaces, and that the level is in the Levels tab. Server checks: Name is required, up to 80 characters, has no comma, and is unique ignoring case and spaces. Level must be a level in the Levels tab. Active must be Yes or No. A name can be changed only while the facilitator is on no training. Email is optional and must be one valid address; it can be edited even when the name is locked. Saved by must be an active member.",
+  "calculations": "New facilitators are active [CONFIRMED]. A facilitator with an email is invited to the calendar entries of their trainings; without one there is no invite [CONFIRMED]. When a level is chosen, its description from the Levels tab is shown [CONFIRMED]. The name is locked once the facilitator has been on any training; to change it, add a new facilitator and make the old one inactive [CONFIRMED]. An inactive facilitator stays on old trainings and is not offered for new ones [CONFIRMED]. Server: New facilitators are Active = Yes [CONFIRMED]. Names are stored on trainings exactly as written, so a facilitator who has been on any training keeps the name; to change it, add a new facilitator and make the old one inactive [CONFIRMED]. An inactive facilitator stays on old trainings but cannot be added to new ones [CONFIRMED].",
   "dependencies": "Facilitators; Levels; Trainings (name lock); F07 and F10 (the facilitator picker). Server: Facilitators; Levels; Trainings (name lock).",
   "id": "F09"
  },
@@ -1362,21 +1597,21 @@ const FEATURE_SPEC = [
  },
  {
   "feature": "End date compulsory",
-  "status": "Modified in v4",
+  "status": "Modified in v5",
   "screen": "New training and Edit training forms",
-  "delta": "End Date was optional (blank meant a single day). It is now required, and the form fills it with the Start Date as soon as the start date is picked, so a one-day training needs no extra typing. Reuse the existing end date field; the change is the required flag and the defaulting.",
-  "validations": "Form: the end date is required and cannot be earlier than the start date. Server checks: End Date is required, valid and not earlier than Start Date; a save without it is refused. Trainings saved before v4 may still have a blank End Date; they must be given one the next time they are edited.",
-  "calculations": "Picking or changing the start date sets the end date to the same day unless the user has chosen a later end date themselves [CONFIRMED]. A training counts in a reporting period by its last day, which is the End Date [CONFIRMED]. Rows with a blank End Date are treated as ending on their Start Date until edited [CONFIRMED].",
-  "dependencies": "Trainings: Start Date, End Date; F16 (Insights reads the last day).",
+  "delta": "Replaced by Training dates and times (F20): the End Date is no longer typed. It is the last date picked.",
+  "validations": "Server checks: at least one date in Sessions.",
+  "calculations": "End Date is the last date in Sessions [CONFIRMED]. A training counts in a reporting period by its last day [CONFIRMED].",
+  "dependencies": "Trainings: Sessions, End Date; F20.",
   "id": "F14"
  },
  {
   "feature": "Training hours",
-  "status": "New in v4",
+  "status": "Modified in v5",
   "screen": "New training and Edit training forms; Training page",
-  "delta": "New Hours field on every training: the total teaching hours of that training. It is the last column of the Trainings tab. On a new training it is pre-filled from the product's Default Duration (Hours) and can be changed. Not worked out for trainings saved before v4: those are filled in by hand in the sheet.",
-  "validations": "Form: hours is required, a whole number of 1 or more. Server checks: the same, and the Trainings tab must have a column headed Hours.",
-  "calculations": "Training hours in Insights is the sum of Hours over delivered trainings [CONFIRMED]. Picking a product on a new training pre-fills Hours from the product's Default Duration (Hours) when that is a whole number; a saved training is never changed by picking a product [CONFIRMED]. Part hours are not allowed [CONFIRMED].",
+  "delta": "Hours may now have up to 2 decimals. It is for information only and is not used for dates, times or the calendar. Reuse the existing field; the change is the number rule.",
+  "validations": "Form: hours is required, above 0, with up to 2 decimals. Server checks: the same, and the Trainings tab must have a column headed Hours.",
+  "calculations": "Training hours in Insights is the sum of Hours over delivered trainings [CONFIRMED]. Picking a product on a new training pre-fills Hours from the product's Default Duration (Hours), decimals included [CONFIRMED].",
   "dependencies": "Trainings: Hours; Products (company sheet): Default Duration (Hours); F16 (Insights).",
   "id": "F15"
  },
@@ -1389,6 +1624,66 @@ const FEATURE_SPEC = [
   "calculations": "Nothing is stored. The settings sent are today's date, the financial year start month (Company Config > Financial Year Start Month, 4 when blank or not 1 to 12), the workspace name, the primary colour and the tool title [CONFIRMED]. Organisations are sent with Org ID, name, type, city, state, record status and archived to [CONFIRMED].",
   "dependencies": "Config: Insights Team Key, Team Key; Trainings; Products, Config (company sheet); Facilitators; Orgs (Org Master); Insights page.",
   "id": "F16"
+ },
+ {
+  "feature": "Training category",
+  "status": "New in v5",
+  "screen": "New training and Edit training forms; Training page; lists",
+  "delta": "New required choice between Training and Awareness (more values can be added in the company sheet, Lists > Training Category). Separate from Type (Client-specific / Open batch).",
+  "validations": "Form: one category must be chosen. Server checks: the value must be in Lists > Training Category.",
+  "calculations": "Picked on each training; not pre-filled from the product [CONFIRMED]. A training saved before v5 has no category and reads as Training; it is saved on the next edit [CONFIRMED].",
+  "dependencies": "Trainings: Category; Lists (company sheet): Training Category; Insights (View by Category).",
+  "id": "F17"
+ },
+ {
+  "feature": "Training notes",
+  "status": "New in v5",
+  "screen": "New training and Edit training forms; Training page; All trainings search",
+  "delta": "New optional multi-line Notes field on each training, shown on the training page and included in the search.",
+  "validations": "Form: up to 2,000 characters. Server checks: the same.",
+  "calculations": "Line breaks are kept [CONFIRMED]. Notes are never sent to Insights or written into the calendar entry [CONFIRMED].",
+  "dependencies": "Trainings: Notes; F05 (search).",
+  "id": "F18"
+ },
+ {
+  "feature": "Add organisation from the training form",
+  "status": "New in v5",
+  "screen": "New training and Edit training forms > Client > + New organisation",
+  "delta": "New small panel to add a client to the Org Master without leaving the training. What was typed on the training form is kept, and the new organisation is selected as the client. Reuse the Partnerships rules for numbering, stamps and duplicates.",
+  "validations": "Form: name (up to 120 characters) and type are required; type comes from the Org Master list; city, state and website are optional. Server checks: the same; a website gets https:// when missing.",
+  "calculations": "If an organisation with the same name or website domain exists, the panel offers to use it or add anyway [CONFIRMED]. The organisation is saved as soon as it is added, even if the training is then not saved [CONFIRMED]. No engagement is created in Partnerships [CONFIRMED]. Org ID, Record Status and the Created and Updated stamps are set as in Partnerships [CONFIRMED].",
+  "dependencies": "Orgs, Lists (Org Type), Config (Next Org Number) in the Org Master, which needs edit access; server action addOrg.",
+  "id": "F19"
+ },
+ {
+  "feature": "Training dates and times",
+  "status": "New in v5 (replaces the Starts on and Ends on fields)",
+  "screen": "New training and Edit training forms; Training page",
+  "delta": "New month calendar: tap dates to add or remove them, gaps included. One timing applies to all dates (Full day or From and To); a link lets some dates differ. Start Date and End Date are no longer typed. Design fresh; do not reuse the two date inputs.",
+  "validations": "Form: at least one date. A set time needs both From and To, with To later than From; no session crosses midnight. Server checks: the same.",
+  "calculations": "Sessions are stored one per date, separated by \"; \": the date alone for a full day, or the date and HH:mm-HH:mm [CONFIRMED]. Start Date is the first date and End Date the last, set by the server [CONFIRMED]. A training saved before v5 opens with every date from Start Date to End Date selected as Full day [CONFIRMED]. Hours is not used to work out dates or times [CONFIRMED]. The training page lists each date when there are gaps or set times, otherwise the date range [CONFIRMED].",
+  "dependencies": "Trainings: Sessions, Start Date, End Date; F22 (calendar entries).",
+  "id": "F20"
+ },
+ {
+  "feature": "Delete training",
+  "status": "New in v5",
+  "screen": "Training page > Edit > Delete this training",
+  "delta": "New delete link with a confirmation, for entries made by mistake. The row moves to the Deleted tab and can be restored by hand in the sheet. Cancel stays for real trainings that did not happen.",
+  "validations": "Form: not allowed while the training has receipts. Server checks: the same.",
+  "calculations": "The row is moved to the Deleted tab with Deleted On and Deleted By [CONFIRMED]. Its calendar entries for today and later are removed [CONFIRMED]. A deleted Training ID is not issued again [CONFIRMED].",
+  "dependencies": "Trainings; Deleted; Receipts; F22; server action deleteTraining.",
+  "id": "F21"
+ },
+ {
+  "feature": "Calendar entry",
+  "status": "New in v5",
+  "screen": "Server; a message after saving",
+  "delta": "New: each training date becomes an entry in a training calendar owned by the account that deploys the web app (Config > Calendar Name, blank = TCH Trainings).",
+  "validations": "Server checks: a calendar problem never blocks the save; a short message says the calendar was not updated.",
+  "calculations": "One entry per date from status Planned, all-day for Full day [CONFIRMED]. Title is Category: Product - Client, with Tentative: while Planned; location is the venue; details list facilitators and mode, never fees or notes [CONFIRMED]. Facilitators with an email are invited, without reminder emails [CONFIRMED]. Edits update the same entry; Cancelled or deleted removes it; reopening creates it again [CONFIRMED]. No entry is created or changed for past dates, and existing trainings are not backfilled [CONFIRMED].",
+  "dependencies": "Trainings: Sessions, Calendar Event IDs; Facilitators: Email; Config: Calendar Name; Google Calendar.",
+  "id": "F22"
  }
 ];
 REG.settingsItems.push({ group: 'Reference', order: 1, label: 'Feature Spec', route: 'spec' });
@@ -1412,7 +1707,7 @@ REG.routes.spec = function () {
  * Dependencies: Config (Training sheet): Team Key, Tool Title, Primary Colour; Config (Company): Workspace Name, Timezone; Members.
  * @end */
 function applyData(d) {
-  S.cfg = d.config; S.members = d.members; S.lists = d.lists; S.products = d.products; S.levels = d.levels || [];
+  S.cfg = d.config; S.members = d.members; S.lists = Object.assign({ paymentMode: [], orgType: [], trainingCategory: [] }, d.lists); S.products = d.products; S.levels = d.levels || [];
   S.facilitators = d.facilitators; S.orgs = d.orgs; S.trainings = d.trainings; S.receipts = d.receipts;
   applyBrand(); reindex();
 }
